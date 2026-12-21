@@ -66,3 +66,62 @@ fn turbulence() {
 fn zero_scale() {
     check("displacement_map/zero_scale");
 }
+
+fn displaced_alpha(flood: &str, opacity: &str, scale: &str) -> Vec<u8> {
+    let svg = format!(
+        r##"<svg xmlns="http://www.w3.org/2000/svg" width="8" height="8" viewBox="0 0 8 8">
+  <filter id="f" filterUnits="userSpaceOnUse" x="0" y="0" width="8" height="8" color-interpolation-filters="sRGB">
+    <feFlood flood-color="{flood}" flood-opacity="{opacity}" result="map"/>
+    <feDisplacementMap in="SourceGraphic" in2="map" scale="{scale}" xChannelSelector="R" yChannelSelector="G"/>
+  </filter>
+  <g filter="url(#f)">
+    <rect x="3" y="3" width="1" height="1" fill="#000000"/>
+  </g>
+</svg>"##
+    );
+    let pixmap = crate::render(&crate::svg::parse(&svg));
+    pixmap
+        .data_as_u8_slice()
+        .chunks(4)
+        .map(|pixel| pixel[3])
+        .collect()
+}
+
+fn opaque_pixels(alphas: &[u8]) -> Vec<(usize, usize)> {
+    (alphas.iter().enumerate())
+        .filter(|&(_, &alpha)| alpha == 255)
+        .map(|(i, _)| (i % 8, i / 8))
+        .collect()
+}
+
+#[test]
+fn a_half_transparent_map_displaces_by_its_straight_colour() {
+    assert_eq!(
+        opaque_pixels(&displaced_alpha("#ffffff", "0.5", "6")),
+        [(0, 0)]
+    );
+}
+
+#[test]
+fn the_full_channel_moves_half_the_scale_truncated() {
+    assert_eq!(
+        opaque_pixels(&displaced_alpha("#ffffff", "1", "6")),
+        [(0, 0)]
+    );
+    assert_eq!(
+        opaque_pixels(&displaced_alpha("#ffffff", "1", "2")),
+        [(2, 2)]
+    );
+}
+
+#[test]
+fn the_empty_channel_truncates_toward_zero() {
+    assert_eq!(
+        opaque_pixels(&displaced_alpha("#000000", "1", "6")),
+        [(5, 5)]
+    );
+    assert_eq!(
+        opaque_pixels(&displaced_alpha("#000000", "1", "2")),
+        [(3, 3)]
+    );
+}

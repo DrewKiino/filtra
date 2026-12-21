@@ -218,8 +218,8 @@ impl<'a, I> Planner<'a, I> {
                 src,
                 dst,
                 operator: morphology.operator,
-                rx: (morphology.radius_x * self.transform.sx.abs()).round() as u32,
-                ry: (morphology.radius_y * self.transform.sy.abs()).round() as u32,
+                rx: (morphology.radius_x * self.transform.sx.abs()).floor() as u32,
+                ry: (morphology.radius_y * self.transform.sy.abs()).floor() as u32,
             },
             #[cfg(feature = "turbulence")]
             // Negative values are unsupported (§9.21), and an unsupported value invalidates the

@@ -40,15 +40,15 @@ fn displacement_map_inner<S: Simd>(
             for_each_chunk([map.row(y, x0, x1)], output, {
                 #[inline(always)]
                 |i, [map]: [&[u8; 32]; 1], output: &mut [u8; 32]| {
-                    let channels = unpremultiply(unpack(simd, map));
+                    let straight_bytes = unpremultiply(unpack(simd, map))
+                        .map(|c| (c * 255.0 + 0.5).floor().min(255.0));
                     let pixel_x = lanes + (x0 + 8 * i as i32) as f32;
-                    // Rounding the displacement half away from zero treats both directions alike,
-                    // so that flipping an axis mirrors the result.
                     let source = {
                         #[inline(always)]
                         |scale: f32x8<S>, channel: usize, pixel: f32x8<S>| {
-                            let displacement = scale * (channels[channel] - 0.5);
-                            (displacement.round() + pixel).to_int::<i32x8<S>>()
+                            let displacement =
+                                scale / 255.0 * straight_bytes[channel] + (scale * -0.5 + 0.5);
+                            (displacement.trunc() + pixel).to_int::<i32x8<S>>()
                         }
                     };
                     let source_x = source(scale_x, channel_x, pixel_x);

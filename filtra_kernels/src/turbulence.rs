@@ -1,10 +1,10 @@
 use fearless_simd::{Simd, f32x4, f32x8, prelude::*};
 
 use crate::dispatch::dispatch;
-use crate::simd::{for_each_output_chunk, pack, premultiply};
+use crate::simd::{for_each_output_chunk, pack};
 use crate::{Target, Turbulence};
 
-/// `feTurbulence`, sampled at the corner of each pixel with the smallest noise coordinates.
+/// `feTurbulence`, sampled at the corner of each pixel with the largest noise coordinates.
 pub fn turbulence(dst: Target<'_>, turbulence: &Turbulence) {
     let lattice = Lattice::new(turbulence.seed);
     let noise = Noise::new(turbulence);
@@ -32,14 +32,14 @@ fn turbulence_inner<S: Simd>(simd: S, lattice: &Lattice, noise: &Noise, mut dst:
         |b: u8| lattice.selector[usize::from(b)]
     };
     let points: Vec<f64> = (rect.x0..rect.x1)
-        .map(|x| (f64::from(x) - noise.origin[0]) * noise.frequency[0])
+        .map(|x| (f64::from(x) + 1.0 - noise.origin[0]) * noise.frequency[0])
         .collect();
     let mut sums = vec![0.0f32; points.len().div_ceil(8) * 32];
 
     for (y, row) in dst.rows_mut() {
         sums.fill(0.0);
 
-        let point_y = (f64::from(y) - noise.origin[1]) * noise.frequency[1];
+        let point_y = (f64::from(y) + 1.0 - noise.origin[1]) * noise.frequency[1];
         let mut factor = 1.0;
 
         for stitch in &noise.stitches {
@@ -108,14 +108,16 @@ fn turbulence_inner<S: Simd>(simd: S, lattice: &Lattice, noise: &Noise, mut dst:
                     #[inline(always)]
                     |c: f32x8<S>| if noise.fractal { (c + 1.0) * 0.5 } else { c }
                 };
-                let channels = [
+                let [r, g, b, a] = [
                     channel(even0.unzip_low(even1)),
                     channel(odd0.unzip_low(odd1)),
                     channel(even0.unzip_high(even1)),
                     channel(odd0.unzip_high(odd1)),
-                ];
+                ]
+                .map(|c| (c.max(0.0).min(1.0) * 255.0).floor());
+                let alpha = a / 255.0;
 
-                pack(premultiply(channels), pixels);
+                pack([r * alpha, g * alpha, b * alpha, a], pixels);
             }
         });
     }
@@ -290,4 +292,52 @@ fn s_curve(t: f32) -> f32 {
 
 fn wrap(b: i64, wrap: i64, size: i64) -> i64 {
     if b >= wrap { b.wrapping_sub(size) } else { b }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::turbulence;
+    use crate::{Target, Turbulence};
+
+    fn noise(width: u32, turbulence_parameters: &Turbulence) -> Vec<u8> {
+        let mut data = vec![0; width as usize * 4];
+        turbulence(
+            Target::new(&mut data, width, 1, 0, 0),
+            turbulence_parameters,
+        );
+        data
+    }
+
+    #[test]
+    fn a_pixel_samples_its_far_corner() {
+        let pixel = noise(
+            1,
+            &Turbulence {
+                base_frequency: [0.5, 0.5],
+                octaves: 1,
+                seed: 1,
+                stitch_tile: None,
+                fractal_noise: true,
+                origin: [0.0, 0.0],
+            },
+        );
+        assert_ne!(pixel, [63, 63, 63, 127]);
+    }
+
+    #[test]
+    fn noise_truncates_to_a_byte_as_webkit_draws_it() {
+        let pixels = noise(
+            8,
+            &Turbulence {
+                base_frequency: [0.09 / 6.0, 0.09 / 6.0],
+                octaves: 2,
+                seed: 4,
+                stitch_tile: None,
+                fractal_noise: true,
+                origin: [-100.0, -100.0],
+            },
+        );
+        let alphas: Vec<u8> = pixels.chunks(4).map(|pixel| pixel[3]).collect();
+        assert_eq!(alphas, [107, 108, 109, 110, 112, 113, 115, 116]);
+    }
 }
